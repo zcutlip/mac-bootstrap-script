@@ -32,6 +32,14 @@ NC='\033[0m' # No Color
 #   2. Get its UUID reference and paste it here:
 #      op item get "dotfiles-bootstrap" --format json | jq -r '"\(.vault.id)/\(.id)"'
 #   3. The format is: op://<vault-uuid>/<item-uuid>/notesPlain
+#
+# Optional lines in the same note:
+#   TAILSCALE_AUTHKEY_REF="op://<vault>/<item>/password"
+#     Reusable Tailscale auth key. If omitted, Tailscale prints a login URL to open manually.
+#   OP_SSH_AGENT_TOML_REF
+#     Body of ~/.config/1Password/ssh/agent.toml. If omitted, the 1Password
+#     agent offers every SSH key in the account.
+OP_SSH_AGENT_TOML_REF="op://kvj3nhzsnosk57qofp4u45rbsy/h62o3up4sv6jybfpdf3pzb7cdi/notesPlain"
 CONFIG_REF="op://kvj3nhzsnosk57qofp4u45rbsy/4zqr26nxshpln3lpydl5xu3ebi/notesPlain"
 
 DOTFILES_DIR="$HOME/src/dotfiles"
@@ -191,7 +199,128 @@ load_config() {
     log_success "Loaded DOTFILES_REPO from 1Password"
 }
 
-# Step 5: Verify SSH auth works
+# Step 5: Configure the 1Password SSH agent
+configure_1password_agent() {
+    local agent_toml_dir="$HOME/.config/1Password/ssh"
+    local agent_toml="$agent_toml_dir/agent.toml"
+    local agent_sock="$HOME/.1password/agent.sock"
+    local group_sock="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+
+    log_info "Configuring 1Password SSH agent..."
+
+    # agent.toml limits which vault keys the agent offers. Without it the
+    # agent offers every key, which can trip MaxAuthTries on the server.
+    mkdir -p "$agent_toml_dir"
+    if [[ -n "${OP_SSH_AGENT_TOML_REF:-}" ]]; then
+        local toml_content
+        if ! toml_content=$(op read "$OP_SSH_AGENT_TOML_REF" 2>&1); then
+            log_error "Failed to fetch agent.toml from 1Password"
+            log_error "Error: $toml_content"
+            exit 1
+        fi
+        printf '%s\n' "$toml_content" > "$agent_toml"
+        chmod 600 "$agent_toml"
+        log_success "Wrote $agent_toml"
+    elif [[ -f "$agent_toml" ]]; then
+        log_success "agent.toml already exists: $agent_toml"
+    else
+        log_warn "OP_SSH_AGENT_TOML_REF not set; agent will offer all keys"
+    fi
+
+    # Stable path for SSH_AUTH_SOCK, independent of the app's container path.
+    if [[ -S "$group_sock" ]]; then
+        mkdir -p "$(dirname "$agent_sock")"
+        ln -sfn "$group_sock" "$agent_sock"
+        log_success "Linked $agent_sock"
+    elif [[ -S "$agent_sock" ]]; then
+        log_success "SSH agent socket already present: $agent_sock"
+    else
+        log_error "1Password SSH agent socket not found at:"
+        log_error "  $group_sock"
+        log_error "Enable Settings → Developer → Use the SSH agent, then re-run"
+        exit 1
+    fi
+
+    export SSH_AUTH_SOCK="$agent_sock"
+    log_success "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
+}
+
+# Step 6: Install Tailscale
+install_tailscale() {
+    log_info "Checking for Tailscale..."
+
+    if command -v tailscale >/dev/null 2>&1; then
+        log_success "Tailscale already installed: $(tailscale version | head -n1)"
+    else
+        log_info "Installing Tailscale..."
+        brew install tailscale
+    fi
+
+    # Installed but daemon stopped is a real state after a partial run.
+    if tailscale status >/dev/null 2>&1; then
+        log_success "tailscaled is running"
+        return 0
+    fi
+
+    log_info "Starting tailscaled..."
+    sudo brew services start tailscale
+
+    local _i
+    for _i in $(seq 1 10); do
+        tailscale status >/dev/null 2>&1 && break
+        sleep 1
+    done
+    if ! tailscale status >/dev/null 2>&1; then
+        log_error "tailscaled did not start"
+        log_error "Try: sudo brew services start tailscale"
+        exit 1
+    fi
+
+    log_success "Tailscale installed and running"
+}
+
+# Step 7: Join the tailnet and accept subnet routes
+connect_tailscale() {
+    log_info "Connecting to Tailscale..."
+
+    # exegol advertises 10.0.1.0/24, but --accept-routes defaults to false.
+    # Without it, git.ascendency.org (10.0.1.4) is unreachable off-LAN.
+    local routes_ok=false
+    if tailscale status --json 2>/dev/null | grep -q '"BackendState": "Running"' \
+        && tailscale debug prefs 2>/dev/null | grep -q '"RouteAll": true'; then
+        routes_ok=true
+    fi
+
+    if [[ "$routes_ok" == "true" ]]; then
+        log_success "Tailscale already connected with routes accepted"
+        return 0
+    fi
+
+    local -a up_args=(--accept-routes)
+    if [[ -n "${TAILSCALE_AUTHKEY_REF:-}" ]]; then
+        local authkey
+        if ! authkey=$(op read "$TAILSCALE_AUTHKEY_REF" 2>&1); then
+            log_error "Failed to fetch Tailscale auth key from 1Password"
+            log_error "Error: $authkey"
+            exit 1
+        fi
+        up_args+=(--auth-key="$authkey")
+        log_info "Logging in with auth key from 1Password..."
+    else
+        log_warn "TAILSCALE_AUTHKEY_REF not set; follow the login URL below"
+    fi
+
+    if ! tailscale up "${up_args[@]}"; then
+        log_error "tailscale up failed"
+        log_error "If other settings were changed manually, run:"
+        log_error "  tailscale up --accept-routes --reset"
+        exit 1
+    fi
+
+    log_success "Tailscale connected with routes accepted"
+}
+
+# Step 8: Verify SSH auth works
 verify_ssh_auth() {
     # Derive SSH host from the repo URL
     local ssh_host="${DOTFILES_REPO%%:*}"
@@ -223,7 +352,7 @@ verify_ssh_auth() {
     log_success "SSH authentication verified"
 }
 
-# Step 6: Clone dotfiles over SSH
+# Step 9: Clone dotfiles over SSH
 clone_dotfiles() {
     log_info "Checking for dotfiles at $DOTFILES_DIR..."
 
@@ -262,7 +391,7 @@ clone_dotfiles() {
     fi
 }
 
-# Step 7: Print handoff instructions
+# Step 10: Print handoff instructions
 print_handoff() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -292,6 +421,9 @@ main() {
     install_1password
     wait_for_1password_setup
     load_config
+    configure_1password_agent
+    install_tailscale
+    connect_tailscale
     verify_ssh_auth
     clone_dotfiles
     print_handoff
