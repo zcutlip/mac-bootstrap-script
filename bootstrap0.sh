@@ -74,7 +74,14 @@ install_homebrew() {
     fi
 
     log_info "Installing Homebrew..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    # When this script is piped (curl | bash), stdin is the script itself.
+    # Homebrew's installer refuses to sudo when stdin is not a TTY, so hand it
+    # the terminal for the sudo prompt.
+    if [[ ! -t 0 && -r /dev/tty ]]; then
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" < /dev/tty
+    else
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    fi
 
     # Add brew to PATH for current shell
     if [[ $(uname -m) == "arm64" ]]; then
