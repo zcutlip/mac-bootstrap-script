@@ -4,9 +4,9 @@ Stage-0 bootstrap for a fresh Mac: installs the tools needed to authenticate to
 a private git server, then clones the dotfiles repo that does everything else.
 
 It exists to break one dependency cycle. The dotfiles live on a private server
-that is only reachable over SSH through the 1Password agent on a Tailscale
-tailnet — none of which is configured on a fresh machine. `bootstrap0.sh` sets
-up exactly that much, then hands off.
+that is only reachable over SSH through the 1Password agent and, off-LAN,
+through WireGuard — none of which is configured on a fresh machine.
+`bootstrap0.sh` sets up the 1Password agent and tailnet, then hands off.
 
 The script is public-safe: it contains only opaque `op://` UUID references and
 no git server address, path, or credential.
@@ -34,16 +34,18 @@ the prompt reads from `/dev/tty`, so the `curl | bash` form works.
 | 2 | `install_1password` | 1Password app + `op` CLI via cask |
 | 3 | `wait_for_1password_setup` | Pauses; you enable the SSH agent and CLI integration |
 | 4 | `load_config` | `op read` → `~/.config/bootstrap0.conf` (mode 600), sourced |
-| 5 | `configure_1password_agent` | Writes `agent.toml`, symlinks `~/.1password/agent.sock`, exports `SSH_AUTH_SOCK` |
+| 5 | `configure_1password_agent` | Writes `agent.toml` only if it differs (timestamped backup), symlinks `~/.1password/agent.sock`, exports `SSH_AUTH_SOCK` |
 | 6 | `install_tailscale` | Tailscale installed, `tailscaled` started via `sudo brew services` |
-| 7 | `connect_tailscale` | `tailscale up --accept-routes`, so subnet routes are usable |
+| 7 | `connect_tailscale` | `tailscale up` without `--accept-routes`; off-LAN subnet routing belongs to WireGuard |
 | 8 | `verify_ssh_auth` | Non-interactive `ssh -n -T -o BatchMode=yes` probe of the git host |
 | 9 | `clone_dotfiles` | `$DOTFILES_REPO` cloned to `~/src/dotfiles` |
 | 10 | `print_handoff` | Prints the dotfiles install commands |
 
-Step 7 passes `--accept-routes` because `tailscale up` defaults it to false; the
-private git host sits on an advertised `10.0.1.0/24` subnet and is otherwise
-unreachable off-LAN. Step 8 needs `-n` and `BatchMode=yes` because the target is
+Step 7 deliberately does not pass `--accept-routes`: off-LAN, the WireGuard
+profile installed from the dotfiles carries the `10.0.1.0/24` route, and a
+tailnet route for the same prefix would overlap it. If accept-routes is already
+enabled, or the git host is unreachable at that point, the step warns instead of
+changing the setting. Step 8 needs `-n` and `BatchMode=yes` because the target is
 a real login server: a bare `ssh -T` keeps an authenticated shell open forever,
 and without BatchMode a key problem would block on a prompt instead of failing.
 
@@ -81,6 +83,8 @@ signed into the matching 1Password account.
 - A 1Password account holding the config note, with an SSH key authorized on the git host
 - `sudo` for `brew services start tailscale`
 - Membership in the Tailscale tailnet that advertises the git host's subnet
+- Off-LAN: a WireGuard profile that routes the git host's subnet; `accept-routes`
+  is intentionally left off to avoid an overlapping route
 
 ## After it finishes
 
@@ -96,14 +100,15 @@ interactive shells is left to the dotfiles. That, and adding the two optional
 ## Re-running
 
 Every step checks state first, so re-running is safe: existing config is reused,
-an existing `agent.toml` is left alone, a connected tailnet is not re-joined, and
-an existing dotfiles clone is kept (a remote mismatch is reported, not fixed).
+an existing `agent.toml` is only replaced when its content differs (after a
+timestamped backup), a connected tailnet is not re-joined, and an existing
+dotfiles clone is kept (a remote mismatch is reported, not fixed).
 
 Manual recovery if `tailscale up` fails after the tailnet settings were changed
 by hand:
 
 ```sh
-tailscale up --accept-routes --reset
+tailscale up --reset
 ```
 
 ## License
