@@ -128,9 +128,9 @@ wait_for_1password_setup() {
     echo "  1. Open 1Password app"
     echo "  2. Sign in to your account"
     echo "  3. Go to: Settings → Developer"
-    echo "  4. Enable: ${BLUE}Use the SSH agent${NC}"
+    echo -e "  4. Enable: ${BLUE}Use the SSH agent${NC}"
     echo "     (This will offer to add an IdentityAgent line to ~/.ssh/config)"
-    echo "  5. Enable: ${BLUE}Integrate with 1Password CLI${NC}"
+    echo -e "  5. Enable: ${BLUE}Integrate with 1Password CLI${NC}"
     echo "     (This allows 'op' to authenticate via the desktop app)"
     echo "  6. Ensure your SSH key is unlocked/authorized in 1Password"
     echo ""
@@ -218,9 +218,20 @@ configure_1password_agent() {
             log_error "Error: $toml_content"
             exit 1
         fi
-        printf '%s\n' "$toml_content" > "$agent_toml"
-        chmod 600 "$agent_toml"
-        log_success "Wrote $agent_toml"
+        if [[ -f "$agent_toml" ]] && [[ "$(cat "$agent_toml")" == "$toml_content" ]]; then
+            log_success "agent.toml already matches 1Password: $agent_toml"
+        else
+            if [[ -f "$agent_toml" ]]; then
+                local backup
+                backup="$agent_toml.bak.$(date +%Y%m%d-%H%M%S)"
+                cp "$agent_toml" "$backup"
+                chmod 600 "$backup"
+                log_success "Backed up existing agent.toml to $backup"
+            fi
+            printf '%s\n' "$toml_content" > "$agent_toml"
+            chmod 600 "$agent_toml"
+            log_success "Wrote $agent_toml"
+        fi
     elif [[ -f "$agent_toml" ]]; then
         log_success "agent.toml already exists: $agent_toml"
     else
@@ -279,45 +290,57 @@ install_tailscale() {
     log_success "Tailscale installed and running"
 }
 
-# Step 7: Join the tailnet and accept subnet routes
+# Step 7: Join the tailnet, leaving subnet routes to WireGuard
 connect_tailscale() {
     log_info "Connecting to Tailscale..."
 
-    # exegol advertises 10.0.1.0/24, but --accept-routes defaults to false.
-    # Without it, git.ascendency.org (10.0.1.4) is unreachable off-LAN.
-    local routes_ok=false
-    if tailscale status --json 2>/dev/null | grep -q '"BackendState": "Running"' \
-        && tailscale debug prefs 2>/dev/null | grep -q '"RouteAll": true'; then
-        routes_ok=true
-    fi
-
-    if [[ "$routes_ok" == "true" ]]; then
-        log_success "Tailscale already connected with routes accepted"
-        return 0
-    fi
-
-    local -a up_args=(--accept-routes)
-    if [[ -n "${TAILSCALE_AUTHKEY_REF:-}" ]]; then
-        local authkey
-        if ! authkey=$(op read "$TAILSCALE_AUTHKEY_REF" 2>&1); then
-            log_error "Failed to fetch Tailscale auth key from 1Password"
-            log_error "Error: $authkey"
-            exit 1
-        fi
-        up_args+=(--auth-key="$authkey")
-        log_info "Logging in with auth key from 1Password..."
+    # accept-routes is deliberately not set. Off-LAN, the WireGuard profile
+    # (installed later from dotfiles) carries 10.0.1.0/24; a tailnet route for
+    # the same prefix would overlap it, so leave RouteAll alone.
+    if tailscale status --json 2>/dev/null | grep -q '"BackendState": "Running"'; then
+        log_success "Tailscale already connected"
     else
-        log_warn "TAILSCALE_AUTHKEY_REF not set; follow the login URL below"
+        if [[ -n "${TAILSCALE_AUTHKEY_REF:-}" ]]; then
+            local authkey
+            if ! authkey=$(op read "$TAILSCALE_AUTHKEY_REF" 2>&1); then
+                log_error "Failed to fetch Tailscale auth key from 1Password"
+                log_error "Error: $authkey"
+                exit 1
+            fi
+            log_info "Logging in with auth key from 1Password..."
+            if ! tailscale up --auth-key="$authkey"; then
+                log_error "tailscale up failed"
+                log_error "If other settings were changed manually, run:"
+                log_error "  tailscale up --reset"
+                exit 1
+            fi
+        else
+            log_warn "TAILSCALE_AUTHKEY_REF not set; follow the login URL below"
+            if ! tailscale up; then
+                log_error "tailscale up failed"
+                log_error "If other settings were changed manually, run:"
+                log_error "  tailscale up --reset"
+                exit 1
+            fi
+        fi
+
+        log_success "Tailscale connected"
     fi
 
-    if ! tailscale up "${up_args[@]}"; then
-        log_error "tailscale up failed"
-        log_error "If other settings were changed manually, run:"
-        log_error "  tailscale up --accept-routes --reset"
-        exit 1
+    # Warn rather than change prefs if accept-routes was turned on elsewhere.
+    if tailscale debug prefs 2>/dev/null | grep -q '"RouteAll": true'; then
+        log_warn "accept-routes is enabled; it overlaps WireGuard's 10.0.1.0/24 route"
+        log_warn "Turn it off with: tailscale set --accept-routes=false"
     fi
 
-    log_success "Tailscale connected with routes accepted"
+    # Off-LAN without WireGuard the git host is unreachable. Warn early; the
+    # SSH check below is still the authoritative test.
+    local ssh_host="${DOTFILES_REPO%%:*}"
+    ssh_host="${ssh_host#*@}"
+    if ! nc -z -G 2 "$ssh_host" 22 >/dev/null 2>&1; then
+        log_warn "Cannot reach $ssh_host:22"
+        log_warn "Off-LAN, WireGuard must be connected; accept-routes is deliberately left alone"
+    fi
 }
 
 # Step 8: Verify SSH auth works
@@ -340,12 +363,21 @@ verify_ssh_auth() {
     # immediate EOF and exits; without it the session stays open forever.
     # BatchMode: no interactive prompts (password/passphrase/kbd-interactive) —
     # a failure here must fail fast, not wait for input in a bootstrap run.
-    if ssh -n -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$ssh_host" 2>&1 | grep -qE "denied \(publickey|permission denied"; then
-        log_error "SSH authentication to $ssh_host failed"
+    # ssh exits 255 on connection/auth errors; a denied shell request exits 1
+    # after successful auth, so rc 255 is the reliable network-failure signal.
+    local ssh_output ssh_status
+    ssh_output=$(ssh -n -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$ssh_host" 2>&1) && ssh_status=0 || ssh_status=$?
+
+    if [[ "$ssh_status" -eq 255 ]] || grep -qE "denied \(publickey|permission denied" <<< "$ssh_output"; then
+        log_error "SSH check to $ssh_host failed"
+        if [[ -n "$ssh_output" ]]; then
+            log_error "$ssh_output"
+        fi
         log_error "Please verify:"
         log_error "  - 1Password SSH agent is enabled"
         log_error "  - The correct SSH key is unlocked in 1Password"
         log_error "  - The key is authorized for $ssh_host"
+        log_error "  - Off-LAN: WireGuard is connected (accept-routes is off on purpose)"
         exit 1
     fi
 
@@ -403,8 +435,8 @@ print_handoff() {
     echo "  1. cd $DOTFILES_DIR"
     echo "  2. Run ONE of:"
     echo ""
-    echo "     ${GREEN}make personal-install${NC}   # For personal/home use"
-    echo "     ${GREEN}make work-install${NC}       # For work machines"
+    echo -e "     ${GREEN}make personal-install${NC}   # For personal/home use"
+    echo -e "     ${GREEN}make work-install${NC}       # For work machines"
     echo ""
     echo "After 'make install', your shell configs will be active."
     echo "You can then clone other private repos using the 1Password SSH agent."
