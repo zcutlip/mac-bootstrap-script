@@ -1,7 +1,27 @@
 # Notes From using bootstrap
 
 
-still fails because of sudo
+op integration still a problem.
+
+```
+Once complete, press ENTER to continue...
+
+==> Loading configuration...
+==> Fetching config from 1Password...
+No accounts configured for use with 1Password CLI.
+
+ - Turn on the 1Password desktop app integration to sign in with the accounts you've added to the app: https://www.1password.dev/cli/app-integration/ for details.
+ - Add an account manually with 'op account add' and sign in by entering your password on the command line. See 'op account add --help' for details.
+ - Authenticate using a 1Password service account by setting the 'OP_SERVICE_ACCOUNT_TOKEN' environment variable to your service account token. Learn more: https://www.1password.dev/service-accounts/
+ - Use 1Password CLI with a Connect server by setting the 'OP_CONNECT_HOST' and 'OP_CONNECT_TOKEN' environment variables to your Connect host and token, respectively. Learn more: https://www.1password.dev/connect/
+
+Do you want to add an account manually now? [Y/n]
+```
+
+## Now Fixed
+
+
+still fails because of sudo (fixed 2026-12-12)
 
 ```
 zach@MacBook-Pro ~ % curl -fsSL https://raw.githubusercontent.com/zcutlip/mac-bootstrap-script/refs/heads/main/bootstrap0.sh | bash
