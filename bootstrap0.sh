@@ -142,7 +142,9 @@ wait_for_1password_setup() {
     echo "     (This will offer to add an IdentityAgent line to ~/.ssh/config)"
     echo -e "  5. Enable: ${BLUE}Integrate with 1Password CLI${NC}"
     echo "     (This allows 'op' to authenticate via the desktop app)"
-    echo "  6. Ensure your SSH key is unlocked/authorized in 1Password"
+    echo "  6. Allow terminal access to 1Password data if macOS prompts"
+    echo "     (Privacy & Security → Files & Folders → 'Data shared by 1Password')"
+    echo "  7. Ensure your SSH key is unlocked/authorized in 1Password"
     echo ""
     echo "Once complete, press ENTER to continue..."
     # Read from /dev/tty so this works when script is piped via curl | bash
@@ -185,8 +187,11 @@ load_config() {
         log_error ""
         log_error "Please verify:"
         log_error "  - 1Password CLI integration is enabled (Settings → Developer)"
+        log_error "  - Terminal access is allowed: Privacy & Security → Files & Folders"
+        log_error "    → 'Data shared by 1Password'"
         log_error "  - The secure note exists and CONFIG_REF is correct"
         log_error "  - You are signed into 1Password"
+        log_error "If you just granted terminal access, quit and reopen the terminal, then re-run"
         exit 1
     fi
 
