@@ -16,12 +16,17 @@
 set -e  # Exit on error
 set -u  # Exit on undefined variable
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+# Colors and glyphs
+BOLD=$'\033[1m'
+DIM=$'\033[2m'
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+CYAN=$'\033[0;36m'
+NC=$'\033[0m'
+
+STEP_TOTAL=11
+STEP_CURRENT=0
 
 # Configuration
 # This is a UUID-based op:// reference to a 1Password secure note.
@@ -49,31 +54,59 @@ BOOTSTRAP_REPO_HTTPS="https://github.com/zcutlip/mac-bootstrap-script.git"
 CONFIG_FILE="${BOOTSTRAP0_CONFIG:-$HOME/.config/bootstrap0.conf}"
 
 log_info() {
-    echo -e "${BLUE}==>${NC} $*"
+    printf '  %s•%s %s\n' "$CYAN" "$NC" "$*"
 }
 
 log_success() {
-    echo -e "${GREEN}✓${NC} $*"
+    printf '  %s✓%s %s\n' "$GREEN" "$NC" "$*"
 }
 
 log_warn() {
-    echo -e "${YELLOW}⚠${NC} $*"
+    printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$*"
 }
 
 log_error() {
-    echo -e "${RED}✗${NC} $*"
+    printf '  %s✗%s %s\n' "$RED" "$NC" "$*"
+}
+
+# Dim $ line marks a command the script is running; the command's own output
+# is unprefixed, which is what distinguishes it from script messages.
+log_cmd() {
+    printf '  %s$ %s%s\n' "$DIM" "$*" "$NC"
+}
+
+print_banner() {
+    local title_pad tagline_pad
+    printf -v title_pad '%31s' ''
+    printf -v tagline_pad '%12s' ''
+
+    printf '\n  %s╭────────────────────────────────────────────────────────╮%s\n' "$CYAN" "$NC"
+    printf '  %s│%s  %s%sMAC BOOTSTRAP · STAGE 0%s%s%s│%s\n' \
+        "$DIM" "$NC" "$BOLD" "$CYAN" "$NC" "$title_pad" "$DIM" "$NC"
+    printf '  %s│%s  fresh Mac → 1Password → tailnet → dotfiles%s%s│%s\n' \
+        "$DIM" "$NC" "$tagline_pad" "$DIM" "$NC"
+    printf '  %s╰────────────────────────────────────────────────────────╯%s\n' "$CYAN" "$NC"
+}
+
+step() {
+    STEP_CURRENT=$((STEP_CURRENT + 1))
+    printf '\n  %s▸%s %s%02d/%02d%s  %s%s%s\n' \
+        "$CYAN" "$NC" "$DIM" "$STEP_CURRENT" "$STEP_TOTAL" "$NC" "$BOLD$CYAN" "$1" "$NC"
+    printf '  %s────────────────────────────────────────────────────────%s\n' "$DIM" "$NC"
 }
 
 # Step 1: Install Homebrew if absent
 install_homebrew() {
-    log_info "Checking for Homebrew..."
+    step "Homebrew"
 
     if command -v brew >/dev/null 2>&1; then
         log_success "Homebrew already installed: $(brew --version | head -n1)"
         return 0
     fi
 
-    log_info "Installing Homebrew..."
+    log_info "Installing Homebrew"
+    # shellcheck disable=SC2016  # display the literal command, do not expand it
+    log_cmd '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
     # When this script is piped (curl | bash), stdin is the script itself.
     # Homebrew's installer refuses to sudo when stdin is not a TTY, so hand it
     # the terminal for the sudo prompt.
@@ -101,7 +134,7 @@ install_homebrew() {
 
 # Step 2: Install 1Password + CLI
 install_1password() {
-    log_info "Checking for 1Password..."
+    step "1Password"
 
     local needs_install=false
 
@@ -120,7 +153,8 @@ install_1password() {
     fi
 
     if [[ "$needs_install" == "true" ]]; then
-        log_info "Installing 1Password and 1Password CLI via Homebrew..."
+        log_info "Installing 1Password and CLI"
+        log_cmd "brew install --cask 1password 1password-cli"
         brew install --cask 1password 1password-cli
         log_success "1Password installation complete"
     fi
@@ -147,6 +181,8 @@ verify_1password_cli() {
 
 # Step 3: Pause for manual 1Password setup (skipped when already configured)
 wait_for_1password_setup() {
+    step "1Password setup"
+
     local agent_toml="$HOME/.config/1Password/ssh/agent.toml"
     local group_sock="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
     local agent_sock="$HOME/.1password/agent.sock"
@@ -160,24 +196,22 @@ wait_for_1password_setup() {
     fi
 
     echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     log_warn "MANUAL STEP REQUIRED: Set up 1Password SSH Agent & CLI"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo ""
-    echo "Please complete the following steps:"
+    echo "  Please complete the following steps:"
     echo ""
     echo "  1. Open 1Password app"
     echo "  2. Sign in to your account"
     echo "  3. Go to: Settings → Developer"
-    echo -e "  4. Enable: ${BLUE}Use the SSH agent${NC}"
+    printf '  4. Enable: %sUse the SSH agent%s\n' "$CYAN" "$NC"
     echo "     (This will offer to add an IdentityAgent line to ~/.ssh/config)"
-    echo -e "  5. Enable: ${BLUE}Integrate with 1Password CLI${NC}"
+    printf '  5. Enable: %sIntegrate with 1Password CLI%s\n' "$CYAN" "$NC"
     echo "     (This allows 'op' to authenticate via the desktop app)"
     echo "  6. Allow terminal access to 1Password data if macOS prompts"
     echo "     (Privacy & Security → Files & Folders → 'Data shared by 1Password')"
     echo "  7. Ensure your SSH key is unlocked/authorized in 1Password"
     echo ""
-    echo "Once complete, press ENTER to continue..."
+    echo "  Once complete, press ENTER to continue..."
     # Read from /dev/tty so this works when script is piped via curl | bash
     read -r < /dev/tty
 
@@ -189,7 +223,7 @@ wait_for_1password_setup() {
 
 # Step 4: Load config from 1Password and write to local file
 load_config() {
-    log_info "Loading configuration..."
+    step "Configuration"
 
     # Check if config already exists (re-run case)
     if [[ -f "$CONFIG_FILE" ]]; then
@@ -252,12 +286,12 @@ load_config() {
 
 # Step 5: Configure the 1Password SSH agent
 configure_1password_agent() {
+    step "SSH agent"
+
     local agent_toml_dir="$HOME/.config/1Password/ssh"
     local agent_toml="$agent_toml_dir/agent.toml"
     local agent_sock="$HOME/.1password/agent.sock"
     local group_sock="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-
-    log_info "Configuring 1Password SSH agent..."
 
     # agent.toml limits which vault keys the agent offers. Without it the
     # agent offers every key, which can trip MaxAuthTries on the server.
@@ -309,12 +343,13 @@ configure_1password_agent() {
 
 # Step 6: Install Tailscale
 install_tailscale() {
-    log_info "Checking for Tailscale..."
+    step "Tailscale"
 
     if command -v tailscale >/dev/null 2>&1; then
         log_success "Tailscale already installed: $(tailscale version | head -n1)"
     else
-        log_info "Installing Tailscale..."
+        log_info "Installing Tailscale"
+        log_cmd "brew install tailscale"
         brew install tailscale
     fi
 
@@ -326,7 +361,8 @@ install_tailscale() {
         return 0
     fi
 
-    log_info "Starting tailscaled..."
+    log_info "Starting tailscaled"
+    log_cmd "sudo brew services start tailscale"
     sudo brew services start tailscale
 
     local _i
@@ -345,7 +381,7 @@ install_tailscale() {
 
 # Step 7: Join the tailnet, leaving subnet routes to WireGuard
 connect_tailscale() {
-    log_info "Connecting to Tailscale..."
+    step "Tailnet"
 
     # accept-routes is deliberately not set. Off-LAN, the WireGuard profile
     # (installed later from dotfiles) carries 10.0.1.0/24; a tailnet route for
@@ -360,7 +396,8 @@ connect_tailscale() {
                 log_error "Error: $authkey"
                 exit 1
             fi
-            log_info "Logging in with auth key from 1Password..."
+            log_info "Logging in with auth key from 1Password"
+            log_cmd "tailscale up --auth-key=***"
             if ! tailscale up --auth-key="$authkey"; then
                 log_error "tailscale up failed"
                 log_error "If other settings were changed manually, run:"
@@ -369,6 +406,7 @@ connect_tailscale() {
             fi
         else
             log_warn "TAILSCALE_AUTHKEY_REF not set; follow the login URL below"
+            log_cmd "tailscale up"
             if ! tailscale up; then
                 log_error "tailscale up failed"
                 log_error "If other settings were changed manually, run:"
@@ -401,7 +439,8 @@ verify_ssh_auth() {
     # Derive SSH host from the repo URL
     local ssh_host="${DOTFILES_REPO%%:*}"
 
-    log_info "Verifying SSH authentication to $ssh_host..."
+    step "SSH auth"
+    log_info "Verifying authentication to $ssh_host"
 
     # Check if ssh-add can list keys from the 1Password agent
     if ssh-add -l >/dev/null 2>&1; then
@@ -439,7 +478,7 @@ verify_ssh_auth() {
 
 # Step 9: Clone dotfiles over SSH
 clone_dotfiles() {
-    log_info "Checking for dotfiles at $DOTFILES_DIR..."
+    step "Dotfiles"
 
     if [[ -d "$DOTFILES_DIR" ]]; then
         if [[ -d "$DOTFILES_DIR/.git" ]]; then
@@ -465,7 +504,7 @@ clone_dotfiles() {
         fi
     fi
 
-    log_info "Cloning dotfiles from $DOTFILES_REPO..."
+    log_cmd "git clone $DOTFILES_REPO $DOTFILES_DIR"
     mkdir -p "$(dirname "$DOTFILES_DIR")"
 
     if git clone "$DOTFILES_REPO" "$DOTFILES_DIR"; then
@@ -478,7 +517,7 @@ clone_dotfiles() {
 
 # Step 10: Clone this bootstrap repo (SSH first, HTTPS fallback)
 clone_bootstrap_repo() {
-    log_info "Checking for bootstrap repo at $BOOTSTRAP_DIR..."
+    step "Bootstrap repo"
 
     if [[ -d "$BOOTSTRAP_DIR/.git" ]]; then
         log_success "Bootstrap repo already cloned at $BOOTSTRAP_DIR"
@@ -494,7 +533,7 @@ clone_bootstrap_repo() {
 
     # SSH is expected to work by now; BatchMode keeps a missing GitHub key from
     # prompting, and accept-new records github.com's host key non-interactively.
-    log_info "Cloning bootstrap repo via SSH..."
+    log_cmd "git clone $BOOTSTRAP_REPO_SSH $BOOTSTRAP_DIR"
     if GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new' \
         git clone "$BOOTSTRAP_REPO_SSH" "$BOOTSTRAP_DIR"; then
         log_success "Bootstrap repo cloned via SSH to $BOOTSTRAP_DIR"
@@ -502,6 +541,7 @@ clone_bootstrap_repo() {
     fi
 
     log_warn "SSH clone failed; falling back to HTTPS"
+    log_cmd "git clone $BOOTSTRAP_REPO_HTTPS $BOOTSTRAP_DIR"
     if git clone "$BOOTSTRAP_REPO_HTTPS" "$BOOTSTRAP_DIR"; then
         log_success "Bootstrap repo cloned via HTTPS to $BOOTSTRAP_DIR"
     else
@@ -509,31 +549,25 @@ clone_bootstrap_repo() {
     fi
 }
 
-# Step 11: Print handoff instructions
+# Handoff
 print_handoff() {
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    log_success "Stage 0 bootstrap complete!"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-    echo "Next steps:"
-    echo ""
-    echo "  1. cd $DOTFILES_DIR"
-    echo "  2. Run ONE of:"
-    echo ""
-    echo -e "     ${GREEN}make personal-install${NC}   # For personal/home use"
-    echo -e "     ${GREEN}make work-install${NC}       # For work machines"
-    echo ""
-    echo "After 'make install', your shell configs will be active."
-    echo "You can then clone other private repos using the 1Password SSH agent."
-    echo ""
+    step "Handoff"
+
+    printf '\n'
+    log_success "Stage 0 bootstrap complete"
+    printf '\n  Next steps\n\n'
+    printf '    1. %scd %s%s\n' "$CYAN" "$DOTFILES_DIR" "$NC"
+    printf '    2. Run one of:\n\n'
+    printf '       %smake personal-install%s   # personal/home\n' "$GREEN" "$NC"
+    printf '       %smake work-install%s       # work machines\n\n' "$GREEN" "$NC"
+    printf '  After install, your shell configs are active.\n'
+    printf '  Other private repos clone via the 1Password SSH agent.\n\n'
 }
 
 # Main execution
 main() {
-    echo ""
-    log_info "Starting stage-0 bootstrap for fresh Mac"
-    echo ""
+    STEP_CURRENT=0
+    print_banner
 
     install_homebrew
     install_1password
