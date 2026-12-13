@@ -9,7 +9,7 @@ through WireGuard — none of which is configured on a fresh machine.
 `bootstrap0.sh` sets up the 1Password agent and tailnet, then hands off.
 
 The script is public-safe: it contains only opaque `op://` UUID references and
-no git server address, path, or credential.
+no private git server address, path, or credential.
 
 ## Quick start
 
@@ -39,7 +39,8 @@ the prompt reads from `/dev/tty`, so the `curl | bash` form works.
 | 7 | `connect_tailscale` | `tailscale up` without `--accept-routes`; off-LAN subnet routing belongs to WireGuard |
 | 8 | `verify_ssh_auth` | Non-interactive `ssh -n -T -o BatchMode=yes` probe of the git host |
 | 9 | `clone_dotfiles` | `$DOTFILES_REPO` cloned to `~/src/dotfiles` |
-| 10 | `print_handoff` | Prints the dotfiles install commands |
+| 10 | `clone_bootstrap_repo` | This repo cloned to `~/src/mac-bootstrap-script` via SSH, falling back to HTTPS; failure is a warning |
+| 11 | `print_handoff` | Prints the dotfiles install commands |
 
 Step 7 deliberately does not pass `--accept-routes`: off-LAN, the WireGuard
 profile installed from the dotfiles carries the `10.0.1.0/24` route, and a
@@ -101,8 +102,9 @@ interactive shells is left to the dotfiles. That, and adding the two optional
 
 Every step checks state first, so re-running is safe: existing config is reused,
 an existing `agent.toml` is only replaced when its content differs (after a
-timestamped backup), a connected tailnet is not re-joined, and an existing
-dotfiles clone is kept (a remote mismatch is reported, not fixed).
+timestamped backup), a connected tailnet is not re-joined, and existing
+dotfiles/bootstrap clones are kept (a dotfiles remote mismatch is reported, not
+fixed).
 
 Manual recovery if `tailscale up` fails after the tailnet settings were changed
 by hand:
