@@ -51,6 +51,9 @@ changing the setting. Step 8 needs `-n` and `BatchMode=yes` because the target i
 a real login server: a bare `ssh -T` keeps an authenticated shell open forever,
 and without BatchMode a key problem would block on a prompt instead of failing.
 
+Script-owned output is indented and prefixed with a glyph (`•`, `✓`, `⚠`, `✗`);
+commands are shown as a dim `$` line, and their raw output is unprefixed.
+
 ## Configuration
 
 The script reads one 1Password secure note. `CONFIG_REF` at the top of
