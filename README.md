@@ -33,7 +33,7 @@ form works.
 |---|------|--------|
 | 1 | `install_homebrew` | Homebrew installed if missing, `brew` added to PATH |
 | 2 | `install_1password` | 1Password app + `op` CLI via cask |
-| 3 | `wait_for_1password_setup` | Pauses; you enable the SSH agent and CLI integration |
+| 3 | `wait_for_1password_setup` | Pauses; you enable the SSH agent and CLI integration, and allow terminal access to 1Password data |
 | 4 | `load_config` | `op read` → `~/.config/bootstrap0.conf` (mode 600), sourced |
 | 5 | `configure_1password_agent` | Writes `agent.toml` only if it differs (timestamped backup), symlinks `~/.1password/agent.sock`, exports `SSH_AUTH_SOCK` |
 | 6 | `install_tailscale` | Tailscale installed, `tailscaled` started via `sudo brew services` |
@@ -83,6 +83,8 @@ signed into the matching 1Password account.
 
 - macOS, Apple Silicon or Intel (Homebrew prefix is detected)
 - A 1Password account holding the config note, with an SSH key authorized on the git host
+- Terminal access to 1Password app data (`Privacy & Security → Files & Folders →
+  Data shared by 1Password`), so `op` can see the account
 - `sudo` for `brew services start tailscale`
 - Membership in the Tailscale tailnet that advertises the git host's subnet
 - Off-LAN: a WireGuard profile that routes the git host's subnet; `accept-routes`
