@@ -3,8 +3,9 @@
 # setup-dock.sh - recreate this Mac's Dock items and appearance with dockutil.
 #
 # Usage:
-#   ./setup-dock.sh             # pin Orion
-#   ./setup-dock.sh --browser   # inventory installed browsers and prompt
+#   ./setup-dock.sh                     # pin Orion
+#   ./setup-dock.sh --browser           # full inventory and prompt
+#   ./setup-dock.sh --browser chrome    # partial, case-insensitive match
 #
 # Run after setprefs.sh: that script also writes Dock size and magnification,
 # and the values here should win.
@@ -25,8 +26,10 @@ log_warn()    { printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$*"; }
 log_err()     { printf '  %s✗%s %s\n' "$RED" "$NC" "$*"; }
 
 usage() {
-    printf 'Usage: %s [--browser]\n\n' "$0"
-    printf '  --browser  inventory installed browsers and prompt for the Dock browser\n'
+    printf 'Usage: %s [--browser [NAME]]\n\n' "$0"
+    printf '  --browser [NAME]  prompt for the Dock browser\n'
+    printf '                    NAME does a partial, case-insensitive match;\n'
+    printf '                    multiple matches still prompt\n'
 }
 
 print_banner() {
@@ -44,13 +47,52 @@ step() {
 }
 
 BROWSER_APP="/Applications/Orion.app"
+browser_filter=""
+menu_names=()
+menu_paths=()
 
-choose_browser() {
+browser_menu() {
     if [[ ! -t 0 ]]; then
-        log_err "--browser requires an interactive terminal"
+        log_err "Browser selection requires an interactive terminal"
         exit 1
     fi
 
+    local i
+    printf '\n'
+    for i in "${!menu_names[@]}"; do
+        printf '    %s%2d%s) %s\n' "$CYAN" "$((i + 1))" "$NC" "${menu_names[$i]}"
+    done
+    printf '\n'
+
+    local reply n
+    while true; do
+        read -r -p "  ${CYAN}Browser to pin${NC} [1-${#menu_names[@]}]: " reply || exit 1
+        if [[ "$reply" =~ ^[0-9]+$ ]]; then
+            n=$((10#$reply))
+            if (( n >= 1 && n <= ${#menu_names[@]} )); then
+                BROWSER_APP="${menu_paths[$((n - 1))]}"
+                break
+            fi
+        fi
+        log_err "Enter a number from 1 to ${#menu_names[@]}"
+    done
+
+    if [[ "$BROWSER_APP" == "__other__" ]]; then
+        read -r -p "  Path to browser .app: " BROWSER_APP || exit 1
+        if [[ ! -d "$BROWSER_APP" ]]; then
+            log_err "Not an app bundle: $BROWSER_APP"
+            exit 1
+        fi
+    fi
+
+    if [[ -n "$BROWSER_APP" ]]; then
+        log_success "Browser: $BROWSER_APP"
+    else
+        log_success "Browser: none"
+    fi
+}
+
+choose_browser() {
     step "Browser"
 
     local browser_ids
@@ -109,50 +151,60 @@ choose_browser() {
         exit 1
     fi
 
-    browser_names+=("Other (enter path)")
-    browser_paths+=("__other__")
-    browser_names+=("None")
-    browser_paths+=("")
-
-    local i
-    printf '\n'
-    for i in "${!browser_names[@]}"; do
-        printf '    %s%2d%s) %s\n' "$CYAN" "$((i + 1))" "$NC" "${browser_names[$i]}"
-    done
-    printf '\n'
-
-    local reply n
-    while true; do
-        read -r -p "  ${CYAN}Browser to pin${NC} [1-${#browser_names[@]}]: " reply || exit 1
-        if [[ "$reply" =~ ^[0-9]+$ ]]; then
-            n=$((10#$reply))
-            if (( n >= 1 && n <= ${#browser_names[@]} )); then
-                BROWSER_APP="${browser_paths[$((n - 1))]}"
-                break
+    if [[ -n "$browser_filter" ]]; then
+        local i
+        menu_names=()
+        menu_paths=()
+        shopt -s nocasematch
+        for i in "${!browser_names[@]}"; do
+            if [[ "${browser_names[$i]}" == *"$browser_filter"* ]]; then
+                menu_names+=("${browser_names[$i]}")
+                menu_paths+=("${browser_paths[$i]}")
             fi
-        fi
-        log_err "Enter a number from 1 to ${#browser_names[@]}"
-    done
+        done
+        shopt -u nocasematch
 
-    if [[ "$BROWSER_APP" == "__other__" ]]; then
-        read -r -p "  Path to browser .app: " BROWSER_APP || exit 1
-        if [[ ! -d "$BROWSER_APP" ]]; then
-            log_err "Not an app bundle: $BROWSER_APP"
-            exit 1
-        fi
+        case ${#menu_paths[@]} in
+            0)
+                log_err "No browser matches '$browser_filter'"
+                log_err "Available: ${browser_names[*]}"
+                exit 1
+                ;;
+            1)
+                BROWSER_APP="${menu_paths[0]}"
+                log_success "Browser: $BROWSER_APP"
+                return 0
+                ;;
+            *)
+                browser_menu
+                return 0
+                ;;
+        esac
     fi
 
-    if [[ -n "$BROWSER_APP" ]]; then
-        log_success "Browser: $BROWSER_APP"
-    else
-        log_success "Browser: none"
-    fi
+    menu_names=("${browser_names[@]}")
+    menu_paths=("${browser_paths[@]}")
+    menu_names+=("Other (enter path)")
+    menu_paths+=("__other__")
+    menu_names+=("None")
+    menu_paths+=("")
+    browser_menu
 }
 
 prompt_browser=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --browser) prompt_browser=true ;;
+        --browser)
+            prompt_browser=true
+            if [[ $# -gt 1 && "$2" != -* ]]; then
+                browser_filter="$2"
+                shift
+            fi
+            ;;
+        --browser=*)
+            prompt_browser=true
+            browser_filter="${1#--browser=}"
+            ;;
         -h|--help) usage; exit 0 ;;
         *) log_err "Unknown option: $1"; usage >&2; exit 1 ;;
     esac
