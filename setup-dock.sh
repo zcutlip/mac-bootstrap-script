@@ -4,17 +4,43 @@
 #
 # Usage:
 #   ./setup-dock.sh             # pin Orion
-#   ./setup-dock.sh --browser   # list installed browsers and prompt
+#   ./setup-dock.sh --browser   # inventory installed browsers and prompt
 #
 # Run after setprefs.sh: that script also writes Dock size and magnification,
 # and the values here should win.
 
-log(){ echo "[+] $1"; }
-log_err(){ echo "[!] $1" >&2; }
+BOLD=$'\033[1m'
+DIM=$'\033[2m'
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+CYAN=$'\033[0;36m'
+NC=$'\033[0m'
+
+STEP_TOTAL=4
+STEP_CURRENT=0
+
+log_success() { printf '  %s✓%s %s\n' "$GREEN" "$NC" "$*"; }
+log_warn()    { printf '  %s⚠%s %s\n' "$YELLOW" "$NC" "$*"; }
+log_err()     { printf '  %s✗%s %s\n' "$RED" "$NC" "$*"; }
 
 usage() {
-    printf 'Usage: %s [--browser]\n' "$0"
-    printf '  --browser  list installed browsers and prompt for the Dock browser\n'
+    printf 'Usage: %s [--browser]\n\n' "$0"
+    printf '  --browser  inventory installed browsers and prompt for the Dock browser\n'
+}
+
+print_banner() {
+    printf '\n'
+    printf '  %s╭─ DOCK SETUP ──────────────────────────────────────────%s\n' "$CYAN" "$NC"
+    printf '  %s│%s  pinned apps · appearance · Downloads\n' "$DIM" "$NC"
+    printf '  %s╰───────────────────────────────────────────────────────%s\n' "$CYAN" "$NC"
+}
+
+step() {
+    STEP_CURRENT=$((STEP_CURRENT + 1))
+    printf '\n  %s▸%s %s%02d/%02d%s  %s%s%s\n' \
+        "$CYAN" "$NC" "$DIM" "$STEP_CURRENT" "$STEP_TOTAL" "$NC" "$BOLD$CYAN" "$1" "$NC"
+    printf '  %s────────────────────────────────────────────────────────%s\n' "$DIM" "$NC"
 }
 
 BROWSER_APP="/Applications/Orion.app"
@@ -24,6 +50,8 @@ choose_browser() {
         log_err "--browser requires an interactive terminal"
         exit 1
     fi
+
+    step "Browser"
 
     local browser_ids
     browser_ids=(
@@ -86,25 +114,28 @@ choose_browser() {
     browser_names+=("None")
     browser_paths+=("")
 
-    local choice chosen REPLY
-    local PS3="Browser to pin in the Dock: "
-    chosen=false
-    select choice in "${browser_names[@]}"; do
-        if [[ -n "$choice" ]]; then
-            BROWSER_APP="${browser_paths[$((REPLY - 1))]}"
-            chosen=true
-            break
+    local i
+    printf '\n'
+    for i in "${!browser_names[@]}"; do
+        printf '    %s%2d%s) %s\n' "$CYAN" "$((i + 1))" "$NC" "${browser_names[$i]}"
+    done
+    printf '\n'
+
+    local reply n
+    while true; do
+        read -r -p "  ${CYAN}Browser to pin${NC} [1-${#browser_names[@]}]: " reply || exit 1
+        if [[ "$reply" =~ ^[0-9]+$ ]]; then
+            n=$((10#$reply))
+            if (( n >= 1 && n <= ${#browser_names[@]} )); then
+                BROWSER_APP="${browser_paths[$((n - 1))]}"
+                break
+            fi
         fi
-        echo "Invalid selection" >&2
+        log_err "Enter a number from 1 to ${#browser_names[@]}"
     done
 
-    if [[ "$chosen" != "true" ]]; then
-        log_err "No browser selected"
-        exit 1
-    fi
-
     if [[ "$BROWSER_APP" == "__other__" ]]; then
-        read -r -p "Path to browser .app: " BROWSER_APP
+        read -r -p "  Path to browser .app: " BROWSER_APP || exit 1
         if [[ ! -d "$BROWSER_APP" ]]; then
             log_err "Not an app bundle: $BROWSER_APP"
             exit 1
@@ -112,9 +143,9 @@ choose_browser() {
     fi
 
     if [[ -n "$BROWSER_APP" ]]; then
-        log "Browser: $BROWSER_APP"
+        log_success "Browser: $BROWSER_APP"
     else
-        log "Browser: none"
+        log_success "Browser: none"
     fi
 }
 
@@ -128,6 +159,12 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+if [[ "$prompt_browser" == "true" ]]; then
+    STEP_TOTAL=5
+fi
+
+print_banner
+
 if ! command -v dockutil >/dev/null 2>&1; then
     log_err "dockutil not found; install it with: brew install dockutil"
     exit 1
@@ -137,14 +174,17 @@ if [[ "$prompt_browser" == "true" ]]; then
     choose_browser
 fi
 
+step "Backup"
 dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
 if [[ -f "$dock_plist" ]]; then
     backup="$dock_plist.bak.$(date +%Y%m%d-%H%M%S)"
     cp "$dock_plist" "$backup"
-    log "Backed up Dock preferences to $backup"
+    log_success "Backup: $backup"
+else
+    log_warn "No Dock plist found; skipping backup"
 fi
 
-log "Configuring Dock appearance"
+step "Appearance"
 defaults write com.apple.dock orientation -string left
 defaults write com.apple.dock tilesize -float 38
 defaults write com.apple.dock largesize -float 55
@@ -154,6 +194,7 @@ defaults write com.apple.dock autohide -bool false
 defaults write com.apple.dock no-bouncing -bool false
 defaults write com.apple.dock mru-spaces -bool false
 defaults write com.apple.dock show-recents -bool true
+log_success "left · 38px · magnify 55 · genie · autohide off · MRU off · recents on"
 
 # Pinned apps, in Dock order.
 apps=(
@@ -170,27 +211,31 @@ apps+=(
     "/System/Applications/Siri AI.app"
 )
 
-log "Resetting Dock items"
+step "Items"
+printf '  %s$ dockutil --remove all%s\n' "$DIM" "$NC"
 dockutil --remove all --no-restart
 
 for app in "${apps[@]}"; do
     if [[ ! -e "$app" ]]; then
-        log_err "Skipping missing app: $app"
+        log_warn "Skipped $(basename "$app" .app): not installed"
         continue
     fi
+    label=$(basename "$app" .app)
     if [[ "$app" == "/System/Applications/Siri AI.app" ]]; then
-        dockutil --add "$app" --label "Siri" --no-restart
+        label="Siri"
+        dockutil --add "$app" --label "$label" --no-restart
     else
         dockutil --add "$app" --no-restart
     fi
+    log_success "Pinned $label"
 done
 
-# Downloads: automatic view, displayed as a folder, sorted by date modified.
-log "Adding Downloads"
 dockutil --add "$HOME/Downloads" --section others \
     --view auto --display folder --sort datemodified --no-restart
+log_success "Pinned Downloads (auto · folder · date modified)"
 
-log "Restarting Dock"
+step "Restart"
 killall Dock
+log_success "Dock restarted"
 
-log "Done."
+printf '\n  %s✓ Dock configured%s\n\n' "$GREEN" "$NC"
