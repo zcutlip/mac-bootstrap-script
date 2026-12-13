@@ -82,9 +82,9 @@ print_banner() {
 
     printf '\n  %s╭────────────────────────────────────────────────────────╮%s\n' "$CYAN" "$NC"
     printf '  %s│%s  %s%sMAC BOOTSTRAP · STAGE 0%s%s%s│%s\n' \
-        "$DIM" "$NC" "$BOLD" "$CYAN" "$NC" "$title_pad" "$DIM" "$NC"
+        "$CYAN" "$NC" "$BOLD" "$CYAN" "$NC" "$title_pad" "$CYAN" "$NC"
     printf '  %s│%s  fresh Mac → 1Password → tailnet → dotfiles%s%s│%s\n' \
-        "$DIM" "$NC" "$tagline_pad" "$DIM" "$NC"
+        "$CYAN" "$NC" "$tagline_pad" "$CYAN" "$NC"
     printf '  %s╰────────────────────────────────────────────────────────╯%s\n' "$CYAN" "$NC"
 }
 

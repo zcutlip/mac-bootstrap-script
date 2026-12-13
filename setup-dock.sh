@@ -35,7 +35,7 @@ usage() {
 print_banner() {
     printf '\n'
     printf '  %s╭─ DOCK SETUP ──────────────────────────────────────────%s\n' "$CYAN" "$NC"
-    printf '  %s│%s  pinned apps · appearance · Downloads\n' "$DIM" "$NC"
+    printf '  %s│%s  pinned apps · appearance · Downloads\n' "$CYAN" "$NC"
     printf '  %s╰───────────────────────────────────────────────────────%s\n' "$CYAN" "$NC"
 }
 
