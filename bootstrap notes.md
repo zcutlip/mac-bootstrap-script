@@ -1,5 +1,23 @@
 # Notes From using bootstrap
 
+
+still fails because of sudo
+
+```
+zach@MacBook-Pro ~ % curl -fsSL https://raw.githubusercontent.com/zcutlip/mac-bootstrap-script/refs/heads/main/bootstrap0.sh | bash
+
+==> Starting stage-0 bootstrap for fresh Mac
+
+==> Checking for Homebrew...
+==> Installing Homebrew...
+Warning: Running in non-interactive mode because `stdin` is not a TTY.
+==> Checking for `sudo` access...
+Insufficient permissions to install Homebrew to "/opt/homebrew".
+```
+
+
+## Previous notes
+
 **Running bootstrap script. Can't curl to bash**
 
 ```

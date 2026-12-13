@@ -24,7 +24,8 @@ Or from a checkout:
 ```
 
 The script stops once mid-run for a manual 1Password step and waits for ENTER;
-the prompt reads from `/dev/tty`, so the `curl | bash` form works.
+that prompt and Homebrew's sudo prompt read from `/dev/tty`, so the `curl | bash`
+form works.
 
 ## What it does
 
