@@ -126,8 +126,39 @@ install_1password() {
     fi
 }
 
-# Step 3: Pause for manual 1Password setup
+# True when the CLI can see at least one account (macOS data-sharing included).
+op_can_see_account() {
+    local accounts
+    accounts=$(op account list --format=json 2>/dev/null) || return 1
+    [[ "$accounts" == *"{"* ]]
+}
+
+# Fail with the macOS fix when the CLI cannot see an account.
+verify_1password_cli() {
+    if ! op_can_see_account; then
+        log_error "1Password CLI cannot see an account"
+        log_error "Check: signed in to the app and 'Integrate with 1Password CLI' enabled"
+        log_error "If both are set, allow terminal access: Privacy & Security → Files & Folders"
+        log_error "  → 'Data shared by 1Password', then quit/reopen the terminal and re-run"
+        exit 1
+    fi
+    log_success "1Password CLI can see your account"
+}
+
+# Step 3: Pause for manual 1Password setup (skipped when already configured)
 wait_for_1password_setup() {
+    local agent_toml="$HOME/.config/1Password/ssh/agent.toml"
+    local group_sock="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+    local agent_sock="$HOME/.1password/agent.sock"
+
+    # Re-run: socket + agent.toml + a visible account means no manual step.
+    if [[ -f "$agent_toml" ]] \
+        && { [[ -S "$group_sock" ]] || [[ -S "$agent_sock" ]]; } \
+        && op_can_see_account; then
+        log_success "1Password already set up; skipping manual step"
+        return 0
+    fi
+
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     log_warn "MANUAL STEP REQUIRED: Set up 1Password SSH Agent & CLI"
@@ -149,6 +180,11 @@ wait_for_1password_setup() {
     echo "Once complete, press ENTER to continue..."
     # Read from /dev/tty so this works when script is piped via curl | bash
     read -r < /dev/tty
+
+    # The first `op` call can trigger macOS's data-sharing prompt. Verify here
+    # so a denied permission fails with the exact fix instead of op's
+    # "No accounts configured" guidance.
+    verify_1password_cli
 }
 
 # Step 4: Load config from 1Password and write to local file
@@ -282,8 +318,10 @@ install_tailscale() {
         brew install tailscale
     fi
 
-    # Installed but daemon stopped is a real state after a partial run.
-    if tailscale status >/dev/null 2>&1; then
+    # Daemon liveness only. Plain `tailscale status` exits 1 when the node is
+    # logged out (NeedsLogin), which is every fresh node before `tailscale up`;
+    # the JSON form exits 0 whenever tailscaled answers.
+    if tailscale status --json >/dev/null 2>&1; then
         log_success "tailscaled is running"
         return 0
     fi
@@ -293,12 +331,12 @@ install_tailscale() {
 
     local _i
     for _i in $(seq 1 10); do
-        tailscale status >/dev/null 2>&1 && break
+        tailscale status --json >/dev/null 2>&1 && break
         sleep 1
     done
-    if ! tailscale status >/dev/null 2>&1; then
+    if ! tailscale status --json >/dev/null 2>&1; then
         log_error "tailscaled did not start"
-        log_error "Try: sudo brew services start tailscale"
+        log_error "Check: sudo brew services list"
         exit 1
     fi
 
