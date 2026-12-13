@@ -43,6 +43,9 @@ OP_SSH_AGENT_TOML_REF="op://kvj3nhzsnosk57qofp4u45rbsy/h62o3up4sv6jybfpdf3pzb7cd
 CONFIG_REF="op://kvj3nhzsnosk57qofp4u45rbsy/4zqr26nxshpln3lpydl5xu3ebi/notesPlain"
 
 DOTFILES_DIR="$HOME/src/dotfiles"
+BOOTSTRAP_DIR="$HOME/src/mac-bootstrap-script"
+BOOTSTRAP_REPO_SSH="git@github.com:zcutlip/mac-bootstrap-script.git"
+BOOTSTRAP_REPO_HTTPS="https://github.com/zcutlip/mac-bootstrap-script.git"
 CONFIG_FILE="${BOOTSTRAP0_CONFIG:-$HOME/.config/bootstrap0.conf}"
 
 log_info() {
@@ -423,7 +426,40 @@ clone_dotfiles() {
     fi
 }
 
-# Step 10: Print handoff instructions
+# Step 10: Clone this bootstrap repo (SSH first, HTTPS fallback)
+clone_bootstrap_repo() {
+    log_info "Checking for bootstrap repo at $BOOTSTRAP_DIR..."
+
+    if [[ -d "$BOOTSTRAP_DIR/.git" ]]; then
+        log_success "Bootstrap repo already cloned at $BOOTSTRAP_DIR"
+        return 0
+    fi
+
+    if [[ -e "$BOOTSTRAP_DIR" ]]; then
+        log_warn "$BOOTSTRAP_DIR exists but is not a git repository; skipping clone"
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$BOOTSTRAP_DIR")"
+
+    # SSH is expected to work by now; BatchMode keeps a missing GitHub key from
+    # prompting, and accept-new records github.com's host key non-interactively.
+    log_info "Cloning bootstrap repo via SSH..."
+    if GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new' \
+        git clone "$BOOTSTRAP_REPO_SSH" "$BOOTSTRAP_DIR"; then
+        log_success "Bootstrap repo cloned via SSH to $BOOTSTRAP_DIR"
+        return 0
+    fi
+
+    log_warn "SSH clone failed; falling back to HTTPS"
+    if git clone "$BOOTSTRAP_REPO_HTTPS" "$BOOTSTRAP_DIR"; then
+        log_success "Bootstrap repo cloned via HTTPS to $BOOTSTRAP_DIR"
+    else
+        log_warn "Failed to clone bootstrap repo; continuing"
+    fi
+}
+
+# Step 11: Print handoff instructions
 print_handoff() {
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -458,6 +494,7 @@ main() {
     connect_tailscale
     verify_ssh_auth
     clone_dotfiles
+    clone_bootstrap_repo
     print_handoff
 }
 
